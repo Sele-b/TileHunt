@@ -47,6 +47,9 @@ USAGE
   # 4b. from the map: "plan a square ride" hands you the two commands
   python tilehunt.py compSquareRoute --db Database_OSM          --corners 8314,5512 8329,5527 --start 8329,5512 --end 8329,5512          --cands 6 --seconds 120 --reopt-seconds 60          --gpx z8314_5512.gpx --out z8314_5512.route.json
 
+  # 4c. or compute from the map itself: the planner gets a Compute button
+  python tilehunt.py serve --map france.html --db Database_OSM
+
   # 5. inspect a candidate square, or ask why one tile came out green
   python tilehunt.py zone --tiles france.paved.npz --corners 8290,5660 8301,5671
   python tilehunt.py why --pbf france-latest.osm.pbf --tile 8301,5708 --show-rejected
@@ -87,6 +90,7 @@ from .profile import cmd_profile
 from .statshunters import SHARE_FILE, cmd_visited
 from .route import cmd_route
 from .viewer import cmd_map
+from .serve import cmd_serve
 
 
 _NEGATIVE_VALUE = re.compile(r"^-\d+(\.\d+)?([,\s].*)?$")
@@ -573,6 +577,22 @@ def main(argv: Sequence[str] | None = None) -> None:
                    help="how many of the busiest tiles to list (10)")
     i.add_argument("--tiles", required=True)
     i.set_defaults(func=cmd_info)
+
+    sv = sub.add_parser("serve", parents=[common],
+                        help="open the map from a local server, with a "
+                             "Compute button that runs the route here")
+    sv.add_argument("--map", default="france.html", metavar="HTML",
+                    help="the page from Maps/ to open (france.html)")
+    sv.add_argument("--db", default="Database_OSM", metavar="DIR",
+                    help="road database the routes use (Database_OSM)")
+    sv.add_argument("--port", type=int, default=8765,
+                    help="port on 127.0.0.1 (8765)")
+    sv.add_argument("--route-args", default="", metavar="FLAGS",
+                    help="extra flags for every computation, e.g. "
+                         "\"--seconds 120 --reopt-seconds 60\"")
+    sv.add_argument("--no-browser", action="store_true",
+                    help="do not open the page in the browser")
+    sv.set_defaults(func=cmd_serve)
 
     a = p.parse_args(glue_negative_values(
         sys.argv[1:] if argv is None else argv))

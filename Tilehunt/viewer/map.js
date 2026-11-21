@@ -344,8 +344,7 @@ function drawVector(){
 }
 
 /* ---------- the route --------------------------------------------------- */
-const ROUTE = (function(){
-  const r = D.route;
+function buildRoute(r){
   if(!r || !r.d || !r.d.length) return null;
   const pts = []; let lx = 0, ly = 0;
   for(let i=0;i<r.d.length;i+=2){
@@ -361,7 +360,10 @@ const ROUTE = (function(){
           stats:r.stats||{}, start:r.start, end:r.end, rect:r.rect,
           profile:r.profile||null, pinned:r.pinned||null,
           skipped:r.skipped||null, wanted:r.wanted||null};
-})();
+}
+// a let, not a const: a page served by `tilehunt serve` swaps in the route
+// it has just computed
+let ROUTE = buildRoute(D.route);
 
 /* ---------- elevation profile ------------------------------------------ */
 let profMark = null;          /* 0..1 along the ride, or null */
@@ -1237,8 +1239,172 @@ document.getElementById("b-sq").onclick = ()=>{
   requestDraw();
 };
 
+/* ---------- computing here, when served by `tilehunt serve` ------------- */
+// Opened from disk the page is what it always was: the planner hands you the
+// commands. Opened from `python tilehunt.py serve`, the same planner gets a
+// compute button: the ride is computed by that terminal, in native Python,
+// and drawn here when it is done.
+let SERVER = false, JOB = null, jobTimer = null, jobSince = 0, jobLog = [];
+
+function planRequest(){
+  const seek = planKind === "seeker";
+  const ll = p => [+p.lat.toFixed(6), +p.lon.toFixed(6)];
+  const req = {kind: seek ? "seeker" : "square",
+               name: document.getElementById("run-name").value,
+               start: ll(planStart), end: ll(planEnd),
+               via: planVia.map(ll)};
+  if(seek) req.want = [...planWant.values()].map(t => [t[0], t[1]]);
+  else req.corners = [[planRect.x0, planRect.y0], [planRect.x1, planRect.y1]];
+  return req;
+}
+
+function fmtDur(s){
+  s = Math.round(s);
+  return s < 60 ? s + " s" : Math.floor(s/60) + " min " + String(s%60).padStart(2,"0");
+}
+
+function drawJobCurve(pts){
+  const cv3 = document.getElementById("job-curve");
+  const w = cv3.clientWidth, h = cv3.clientHeight;
+  if(!w || !h) return;
+  cv3.width = Math.round(w * DPR); cv3.height = Math.round(h * DPR);
+  const c = cv3.getContext("2d");
+  c.setTransform(DPR,0,0,DPR,0,0); c.clearRect(0,0,w,h);
+  if(!pts || pts.length < 2){ cv3.style.display = "none"; return; }
+  cv3.style.display = "block";
+  // best distance so far against time: steep at first, then the long tail
+  // where stopping early costs little
+  const t1 = pts[pts.length-1][0] || 1;
+  let lo = Infinity, hi = -Infinity;
+  for(const q of pts){ lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); }
+  const span = Math.max(0.1, hi - lo), pad = 4;
+  const X = t => t / t1 * (w - 2) + 1;
+  const Y = v => pad + (v - lo) / span * (h - 2*pad);
+  c.beginPath();
+  for(let i=0;i<pts.length;i++){
+    const x = X(pts[i][0]), y = Y(pts[i][1]);
+    if(!i) c.moveTo(x, y);
+    else { c.lineTo(x, Y(pts[i-1][1])); c.lineTo(x, y); }
+  }
+  c.strokeStyle = "#86b6ef"; c.lineWidth = 1.5; c.stroke();
+}
+
+function renderJob(j){
+  const box = document.getElementById("job");
+  box.style.display = "block";
+  const rows = [];
+  const add = (k,v)=>rows.push("<b>"+k+"</b><span>"+v+"</span>");
+  const label = {running:"computing…", done:"done", stopped:"stopped early, best kept",
+                 failed:"<span style='color:var(--red)'>failed</span>"}[j.status] || j.status;
+  add(j.kind === "TileSeeker" ? "seeker" : "square", j.name);
+  add("status", label);
+  add("time", fmtDur(j.elapsed));
+  if(j.best_km !== null && j.best_km !== undefined)
+    add("best", j.best_km.toFixed(1) + " km");
+  if(j.error)
+    add("why", "<span style='color:var(--red);white-space:pre-wrap'>"
+        + String(j.error).replace(/[&<>]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch]))
+        + "</span>");
+  document.getElementById("job-rows").innerHTML = rows.join("");
+  drawJobCurve(j.progress);
+  const tail = jobLog.concat(j.live ? [j.live] : []).filter(l => l.trim()).slice(-6);
+  const logBox = document.getElementById("job-log");
+  logBox.textContent = tail.join("\n");
+  // once done, the rows say it all; the command's closing advice to run
+  // buildmap is for the terminal, not for a page that already shows the ride
+  logBox.style.display = j.status === "done" || j.status === "stopped" ? "none" : "";
+  const running = j.status === "running";
+  const stop = document.getElementById("b-job-stop");
+  stop.style.display = running ? "" : "none";
+  document.getElementById("b-compute").disabled = running;
+  const gpx = document.getElementById("job-gpx");
+  if(j.files && j.files.gpx){
+    gpx.href = j.files.gpx; gpx.style.display = "";
+    gpx.download = j.name + ".gpx";
+  } else gpx.style.display = "none";
+}
+
+function routeArrived(payload){
+  ROUTE = buildRoute(payload);
+  showRoute = true;
+  document.getElementById("b-route").classList.add("on");
+  showRouteInfo();
+  drawProfile();
+  document.getElementById("b-fit-route").onclick();
+}
+
+function pollJob(){
+  if(!JOB) return;
+  fetch("/api/job/" + JOB + "?since=" + jobSince, {cache: "no-store"})
+    .then(r => r.json())
+    .then(j => {
+      // a fault in drawing is a bug to see in the console, not a lost server
+      try { jobUpdate(j); } catch(err){ console.error(err); }
+    }, () => {
+      document.getElementById("job-rows").innerHTML =
+        "<b>status</b><span style='color:var(--red)'>the server stopped "
+        + "answering</span>";
+      clearInterval(jobTimer); jobTimer = null; JOB = null;
+      document.getElementById("b-compute").disabled = false;
+    });
+}
+
+function jobUpdate(j){
+  if(j.lines){ jobLog = jobLog.concat(j.lines).slice(-200); jobSince = j.next; }
+  if(j.status !== "running"){
+    clearInterval(jobTimer); jobTimer = null; JOB = null;
+  }
+  renderJob(j);
+  if(j.result && j.status !== "running") routeArrived(j.result);
+}
+
+function followJob(id){
+  JOB = id; jobSince = 0; jobLog = [];
+  if(jobTimer) clearInterval(jobTimer);
+  jobTimer = setInterval(pollJob, 700);
+  pollJob();
+}
+
+document.getElementById("b-compute").onclick = function(){
+  if(JOB) return;
+  this.disabled = true;
+  fetch("/api/route", {method: "POST", headers: {"Content-Type": "application/json"},
+                       body: JSON.stringify(planRequest())})
+    .then(r => r.json().then(b => [r.status, b]))
+    .then(([code, b]) => {
+      if(code !== 202){
+        this.disabled = false;
+        jobLog = [];
+        renderJob({kind: planKind === "seeker" ? "TileSeeker" : "Square",
+                   name: safeRunName(document.getElementById("run-name").value),
+                   status: "failed", elapsed: 0, error: b.error || ("HTTP " + code)});
+        return;
+      }
+      followJob(b.id);
+    })
+    .catch(() => { this.disabled = false; });
+};
+document.getElementById("b-job-stop").onclick = function(){
+  if(!JOB) return;
+  this.textContent = "stopping…";
+  fetch("/api/job/" + JOB + "/stop", {method: "POST"})
+    .finally(() => setTimeout(() => this.textContent = "stop, keep the best", 1500));
+};
+
+if(/^https?:$/.test(String(window.location && window.location.protocol))){
+  fetch("/api/ping", {cache: "no-store"})
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      if(!j || !j.tilehunt) return;
+      SERVER = true;
+      document.getElementById("b-compute").style.display = "";
+      // a reload while a ride is computing picks the computation back up
+      if(j.job && j.busy) followJob(j.job);
+    })
+    .catch(() => {});
+}
+
 /* ---------- boot -------------------------------------------------------- */
-if(!ROUTE) document.getElementById("b-route").style.display="none";
 if(!REGIONS) document.getElementById("b-reg").style.display="none";
 if(!DEPTS) document.getElementById("b-dep").style.display="none";
 document.getElementById("ttl").textContent = D.title;
@@ -1311,8 +1477,24 @@ function updateStats(){
   }
 }
 if(!KMQ) document.getElementById("b-mode").style.display = "none";
-if(!ROUTE) document.getElementById("b-fit-route").style.display = "none";
-else {
+function showRouteInfo(){
+  const has = !!ROUTE;
+  document.getElementById("b-fit-route").style.display = has ? "" : "none";
+  document.getElementById("b-route").style.display = has ? "" : "none";
+  document.getElementById("routebox").style.display = has ? "block" : "none";
+  updateAttr();
+  const pr = ROUTE && ROUTE.profile;
+  const withProf = !!(pr && pr.elev && pr.elev.length >= 2);
+  if(withProf){
+    document.getElementById("pf-up").textContent = "+" + pr.up.toLocaleString() + " m";
+    document.getElementById("pf-down").textContent = "\u2212" + pr.down.toLocaleString() + " m";
+  }
+  // with a profile along the bottom, the scale and the right column stop
+  // above it
+  document.getElementById("scale").style.bottom = withProf ? "136px" : "";
+  document.getElementById("rightstack").style.maxHeight =
+    withProf ? "calc(100% - 160px)" : "";
+  if(!has) return;
   const st = ROUTE.stats, rows = [];
   const add = (k,v)=>rows.push("<b>"+k+"</b><span>"+v+"</span>");
   if(ROUTE.wanted && ROUTE.wanted.length)
@@ -1345,11 +1527,11 @@ else {
   if(st.extra) add("extra swept", st.extra);
   if(st.visits !== undefined) add("visits", st.visits);
   document.getElementById("route-rows").innerHTML = rows.join("");
-  document.getElementById("routebox").style.display = "block";
 }
 updateStats();
 if(D.note) document.getElementById("note").textContent = D.note;
 else document.getElementById("note").style.display = "none";
+function updateAttr(){
 let attr = BM ? BM.attr
   : 'tile data derived from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 if(ROUTE && ROUTE.profile && ROUTE.profile.src){
@@ -1363,16 +1545,8 @@ if(ROUTE && ROUTE.profile && ROUTE.profile.src){
     attr += ' &middot; heights from NASA/USGS SRTM';
 }
 document.getElementById("attr").innerHTML = attr;
-
-if(ROUTE && ROUTE.profile){
-  const pr = ROUTE.profile;
-  document.getElementById("pf-up").textContent = "+" + pr.up.toLocaleString() + " m";
-  document.getElementById("pf-down").textContent = "\u2212" + pr.down.toLocaleString() + " m";
-  document.getElementById("scale").style.bottom = "136px";
-  // with a profile along the bottom, the right column stops above it
-  document.getElementById("rightstack").style.maxHeight =
-    "calc(100% - 160px)";
 }
+showRouteInfo();
 
 window.addEventListener("resize", ()=>{ resize(); drawProfile(); });
 resize(); fitAll(); ready = true; draw(); drawProfile();

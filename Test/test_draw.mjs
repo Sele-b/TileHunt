@@ -74,7 +74,7 @@ globalThis.ResizeObserver = class { observe() {} };
 
 const run = new Function(script
   + "\nresize();"            // the page sizes itself on load; do it here too
-  + "\nreturn {ROUTE, draw, view, D, sx, sy, ll2t, t2ll,"
+  + "\nreturn {ROUTE, getRoute: () => ROUTE, draw, view, D, sx, sy, ll2t, t2ll,"
   + "        size: () => [VW, VH],"
   + "        unpackVisited: () => VISITED, unpackRoad: () => ROAD,"
   + "        unpackLand: () => LAND,"

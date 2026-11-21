@@ -294,6 +294,29 @@ def basemap_spec(a: argparse.Namespace) -> dict | None:
     return spec
 
 
+def route_payload(rj: dict) -> dict:
+    """
+    A route json as the page wants it: coordinates delta-encoded at 1e-5
+    degree (about a metre), everything else passed through.
+
+    buildmap embeds this in the page; the local server hands the same thing
+    to a page that is already open, so a route looks identical either way.
+    """
+    cs = rj.get("coords") or []
+    flat, lx, ly = [], 0, 0
+    for lo, la in cs:
+        ix, iy = int(round(lo * 1e5)), int(round(la * 1e5))
+        flat.append(ix - lx); flat.append(iy - ly)
+        lx, ly = ix, iy
+    return {"d": flat, "stats": rj.get("stats") or {},
+            "start": rj.get("start"), "end": rj.get("end"),
+            "rect": rj.get("rect"), "profile": rj.get("profile"),
+            "visits": rj.get("visits") or [], "mode": rj.get("mode", ""),
+            "pinned": rj.get("pinned"),
+            "skipped": rj.get("skipped"),
+            "wanted": rj.get("wanted")}
+
+
 def cmd_map(a: argparse.Namespace) -> None:
     if not a.out:
         raise SystemExit("give --out FILE, or --runname NAME to write "
@@ -387,20 +410,7 @@ def cmd_map(a: argparse.Namespace) -> None:
     route = None
     if a.route:
         with open(a.route, "r", encoding="utf-8") as fh:
-            rj = json.load(fh)
-        cs = rj.get("coords") or []
-        flat, lx, ly = [], 0, 0
-        for lo, la in cs:                 # delta ints at 1e-5 deg (about 1 m)
-            ix, iy = int(round(lo * 1e5)), int(round(la * 1e5))
-            flat.append(ix - lx); flat.append(iy - ly)
-            lx, ly = ix, iy
-        route = {"d": flat, "stats": rj.get("stats") or {},
-                 "start": rj.get("start"), "end": rj.get("end"),
-                 "rect": rj.get("rect"), "profile": rj.get("profile"),
-                 "visits": rj.get("visits") or [], "mode": rj.get("mode", ""),
-                 "pinned": rj.get("pinned"),
-                 "skipped": rj.get("skipped"),
-                 "wanted": rj.get("wanted")}
+            route = route_payload(json.load(fh))
 
     green = roads.count
     # the tiles already ridden, reframed onto the same window as the roads so

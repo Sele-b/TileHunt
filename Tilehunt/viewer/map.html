@@ -73,8 +73,18 @@
   <div id="plan-cmd" style="margin-top:8px;display:none">
     <code id="plan-text"></code>
     <div style="margin-top:6px;display:flex;gap:6px">
+      <button id="b-compute" style="display:none">compute</button>
       <button id="b-copy">copy</button>
       <button id="b-plan-reset">start over</button>
+    </div>
+  </div>
+  <div id="job" style="display:none;margin-top:8px">
+    <div class="kv" id="job-rows"></div>
+    <canvas id="job-curve"></canvas>
+    <code id="job-log"></code>
+    <div style="margin-top:6px;display:flex;gap:6px">
+      <button id="b-job-stop">stop, keep the best</button>
+      <a id="job-gpx" class="btn" style="display:none" download>gpx</a>
     </div>
   </div>
 </div>

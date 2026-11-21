@@ -25,6 +25,7 @@ ORDER = [
     "test_snap.py",         # exact endpoints and forced waypoints
     "test_seeker.py",       # mode 3, and the planner panel
     "test_endtoend.py",     # route json -> gpx -> map
+    "test_serve.py",        # tilehunt serve: compute from the page
     "test_pbf.py",          # the whole pipeline from a synthetic pbf
     "test_route.py",        # the solver against an analytic optimum
 ]

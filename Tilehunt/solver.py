@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import random
 import sys
+import threading
 import time
 from collections import Counter
 from typing import Sequence
@@ -35,6 +36,29 @@ def theoretical_min_m(n_tiles: int, mid_lat: float) -> float:
 # routing: the generalised TSP                                                 #
 # --------------------------------------------------------------------------- #
 
+# A server running a computation for a page needs two things a terminal does
+# not: the best distance as a number rather than a line of text, and a way to
+# end the search early. Both are off unless something sets them.
+PROGRESS_HOOK = None            # callable(km, seconds) on every improvement
+_STOP = threading.Event()
+
+
+def request_stop() -> None:
+    """End every improvement phase now, as if its budget had run out."""
+    _STOP.set()
+
+
+def clear_stop() -> None:
+    _STOP.clear()
+
+
+def _clock() -> float:
+    # time.time(), until a stop is requested: then every `now < deadline`
+    # turns false and every `now > deadline` true, so each phase winds down
+    # exactly as when its budget runs out, keeping the best route found
+    return math.inf if _STOP.is_set() else time.time()
+
+
 class Progress:
     """Prints the best distance found so far, throttled so it stays readable."""
 
@@ -52,6 +76,8 @@ class Progress:
         improved = km < self.best - 1e-6
         if improved:
             self.best = km
+            if PROGRESS_HOOK is not None:
+                PROGRESS_HOOK(km, time.time() - self.t0)
         if not self.enabled or (not improved and not force):
             return
         now = time.time()
@@ -102,11 +128,11 @@ def two_opt(M: np.ndarray, order: list[int], deadline: float,
     o = np.array(order, dtype=np.int64)
     n = len(o)
     improved = True
-    while improved and time.time() < deadline:
+    while improved and _clock() < deadline:
         improved = False
         # 2-opt: reverse o[i..j]; on a symmetric matrix the interior is unchanged
         for i in range(1, n - 2):
-            if time.time() > deadline:
+            if _clock() > deadline:
                 break
             a, b = o[i - 1], o[i]
             js = np.arange(i + 1, n - 1)
@@ -123,7 +149,7 @@ def two_opt(M: np.ndarray, order: list[int], deadline: float,
         # Or-opt: move runs of 1..3 clusters elsewhere
         for seg in (1, 2, 3):
             for i in range(1, n - seg):
-                if time.time() > deadline:
+                if _clock() > deadline:
                     break
                 j = i + seg - 1
                 if j >= n - 1:
@@ -186,7 +212,7 @@ def iterated_local_search(M: np.ndarray, order: list[int], cost_of,
     best_cost = cost_of(best)
     cur = best
     rounds = 0
-    while time.time() < deadline:
+    while _clock() < deadline:
         rounds += 1
         cand = two_opt(M, double_bridge(cur, rng), deadline)
         c = cost_of(cand)
@@ -335,7 +361,7 @@ def prune_redundant(D: np.ndarray, groups: list[list[int]], order: list[int],
     heapq.heapify(heap)
     removed = 0
 
-    while heap and time.time() < deadline:
+    while heap and _clock() < deadline:
         negd, i = heapq.heappop(heap)
         if not alive[i] or prv[i] == -1 or nxt[i] == -1:
             continue
@@ -385,7 +411,7 @@ def prune_redundant(D: np.ndarray, groups: list[list[int]], order: list[int],
 
     # With fewer clusters the best junction inside each one may have changed,
     # so re-run the exact DP -- but only keep it if coverage survives.
-    if time.time() < deadline and len(order) > 2:
+    if _clock() < deadline and len(order) > 2:
         cand_visits, cand_total = choose_candidates(
             D, groups, order, fixed_first, fixed_last)
         if cand_total < total - 1e-6 and required <= covered_tiles(cache, cand_visits):

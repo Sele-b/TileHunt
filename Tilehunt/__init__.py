@@ -182,7 +182,9 @@ from .viewer import (  # noqa: F401
     cmd_map,
     delta_ints,
     douglas_peucker,
+    route_payload,
 )
+from .serve import build_argv, cmd_serve  # noqa: F401
 from .cli import main, glue_negative_values  # noqa: F401
 
 

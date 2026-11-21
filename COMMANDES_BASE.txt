@@ -106,8 +106,23 @@ Maps/ a la main au depart.
 
 --- 7. Les parcours ----------------------------------------------------------
 
-  Ouvrir Maps\france.html, choisir SquarePlanner ou TileSeeker, suivre les
-  etapes, copier les deux commandes donnees par le panneau.
+  Le plus simple : la carte servie par Python, avec un bouton compute.
+
+    python tilehunt.py serve
+
+  La carte s'ouvre dans le navigateur (http://127.0.0.1:8765). Choisir
+  SquarePlanner ou TileSeeker, suivre les etapes, nommer la sortie, cliquer
+  compute : le calcul tourne dans ce terminal, la progression s'affiche dans
+  le panneau, le trace et le profil se dessinent sur place, et le bouton gpx
+  telecharge la trace. Les fichiers vont dans Runs\<mode>\<nom>\ comme avant.
+  "stop, keep the best" arrete le calcul et garde le meilleur trace trouve.
+  Ctrl-C dans le terminal arrete le serveur.
+
+  Options : --map france.html  --db Database_OSM  --port 8765  --no-browser
+            --route-args "--seconds 120 --reopt-seconds 60"  (pour tous les calculs)
+
+  Sans serveur, ouvrir Maps\france.html directement : le panneau donne les
+  deux commandes a copier dans le terminal, comme avant.
 
   Reglages par defaut du solveur, inutile de les ecrire :
     --cands 6            jonctions candidates par tuile
@@ -187,5 +202,8 @@ Maps/ a la main au depart.
 
 --- 7. Les parcours ----------------------------------------------------------
 
+    python3 tilehunt.py serve        (carte + bouton compute, voir Windows)
+
+  ou, sans serveur :
     xdg-open Maps/france.html        (Linux)
     open Maps/france.html            (macOS)
